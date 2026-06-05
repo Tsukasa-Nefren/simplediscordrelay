@@ -10,39 +10,35 @@ namespace SimpleDiscordRelay
         {
             if (Main.SDRConfig.EnableChatRelay)
             {
-                plugin.AddCommand("say", "Public chat", (player, info) => OnChat(player, info, false));
-                plugin.AddCommand("say_team", "Team chat", (player, info) => OnChat(player, info, true));
+                plugin.RegisterListener<Listeners.OnPlayerChat>(OnChat);
             }
         }
 
-        private static void OnChat(CCSPlayerController? player, CounterStrikeSharp.API.Modules.Commands.CommandInfo info, bool isTeamChat)
+        private static void OnChat(CCSPlayerController player, string message, bool isTeamChat)
         {
-            if (player == null || !player.IsValid || player.IsBot || string.IsNullOrEmpty(player.PlayerName))
+            if (player is null || !player.IsValid || player.IsBot || string.IsNullOrEmpty(player.PlayerName))
                 return;
 
-            if (Main.Discord == null)
+            if (Main.Discord is null)
             {
-                Console.WriteLine("[SDR] Discord is not initialized, cannot relay chat message.");
+                Main.LogWarning("Discord is not initialized, cannot relay chat message.");
                 return;
             }
 
-            string message = info.ArgString.Trim();
+            message = message.Trim();
 
-            if (string.IsNullOrWhiteSpace(message) || message == "\"\"")
+            if (string.IsNullOrWhiteSpace(message))
                 return;
-            
-            if (message.StartsWith("\"") && message.EndsWith("\""))
-            {
-                message = message.Substring(1, message.Length - 2);
-            }
 
-            string steamId64 = player.SteamID.ToString();
+            if (!Events.TryGetPlayerSteamIdentity(player, out var steamIdentity))
+                return;
+
             string playerName = player.PlayerName;
-            string prefix = isTeamChat ? "(Team) " : "";
+            string prefix = isTeamChat ? "(Team) " : string.Empty;
 
             string flag = Events.GetPlayerFlag(player.Slot);
 
-            string description = $"{prefix}{flag} [{playerName}](https://steamcommunity.com/profiles/{steamId64}): {message}";
+            string description = $"{prefix}{flag} [{playerName}]({steamIdentity.ProfileUrl}): {message}";
 
             var embed = new EmbedBuilder()
                 .WithDescription(description)

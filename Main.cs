@@ -1,5 +1,6 @@
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
+using CounterStrikeSharp.API.Core.Attributes;
 using CounterStrikeSharp.API.Modules.Timers;
 using CounterStrikeSharp.API.Modules.Utils;
 using Discord;
@@ -10,14 +11,16 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web;
+using Microsoft.Extensions.Logging;
 using Timer = CounterStrikeSharp.API.Modules.Timers.Timer;
 
 namespace SimpleDiscordRelay
 {
-    public class Main : BasePlugin
+    [MinimumApiVersion(369)]
+    public partial class Main : BasePlugin
     {
         public override string ModuleName => "Simple Discord Relay";
-        public override string ModuleVersion => "1.0.1";
+        public override string ModuleVersion => "1.1";
         public override string ModuleAuthor => "Tsukasa";
 
         public static Config SDRConfig { get; private set; } = null!;
@@ -29,42 +32,79 @@ namespace SimpleDiscordRelay
         private HudManager? _hudManager;
         private Timer? _inviteAnnouncerTimer;
 
-        private static readonly Regex EmojiRegex = new Regex("<a?:\\w+:\\d+>", RegexOptions.Compiled);
+        [GeneratedRegex("<a?:\\w+:\\d+>", RegexOptions.Compiled)]
+        private static partial Regex EmojiRegex();
 
         public override void Load(bool hotReload)
         {
             Instance = this;
             
-            _hudManager = new HudManager(this);
+            _hudManager = new(this);
+            RegisterListener<Listeners.OnMapEnd>(_hudManager.Clear);
 
             Config.SetPluginDirectory(ModuleDirectory);
-            SDRConfig = Config.LoadConfig();
+            try
+            {
+                SDRConfig = Config.LoadConfig();
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "Failed to load config");
+                TerminateSelf("ERROR: Failed to load config.");
+                return;
+            }
             
             Events.SetMapBlacklist(SDRConfig.MapBlacklist);
-            
+
+            if (string.IsNullOrEmpty(SDRConfig.BotToken) || SDRConfig.BotToken == "YOUR_DISCORD_BOT_TOKEN")
+            {
+                TerminateSelf("ERROR: Discord Bot Token is not configured.");
+                return;
+            }
+
             string geoIpDbPath = Path.Combine(ModuleDirectory, "GeoIP", "GeoLite2-Country.mmdb");
             GeoIP.Init(geoIpDbPath);
 
             DiscordMessageQueue.Start();
-            
-            if (string.IsNullOrEmpty(SDRConfig.BotToken) || SDRConfig.BotToken == "YOUR_DISCORD_BOT_TOKEN")
-            {
-                Console.WriteLine("[Simple-Discord-Relay] ERROR: Discord Bot Token is not configured.");
-                return;
-            }
-            
-            Discord = new DiscordHelper(SDRConfig.BotToken);
+
+            Discord = new(SDRConfig.BotToken);
             Discord.OnBotReady += OnBotReady;
 
             if (SDRConfig.EnableDiscordToGameRelay)
                 Discord.OnDiscordMessageReceived += OnDiscordMessage;
+            Discord.Start();
 
             ChatRelay.Init(this);
             Events.Init(this);
+            Server.NextFrame(Events.SeedConnectedPlayers);
             
             StartInviteAnnouncerTimer();
             
-            Console.WriteLine("[Simple-Discord-Relay] Loaded successfully.");
+            LogInformation("Loaded successfully.");
+        }
+
+        public static void LogInformation(string message)
+        {
+            if (Instance?.Logger is { } logger) logger.LogInformation("{Message}", message);
+            else Console.WriteLine(message);
+        }
+
+        public static void LogWarning(string message)
+        {
+            if (Instance?.Logger is { } logger) logger.LogWarning("{Message}", message);
+            else Console.WriteLine(message);
+        }
+
+        public static void LogError(string message)
+        {
+            if (Instance?.Logger is { } logger) logger.LogError("{Message}", message);
+            else Console.WriteLine(message);
+        }
+
+        public static void LogError(Exception exception, string message)
+        {
+            if (Instance?.Logger is { } logger) logger.LogError(exception, "{Message}", message);
+            else Console.WriteLine($"{message}: {exception}");
         }
         
         private void OnBotReady()
@@ -83,11 +123,11 @@ namespace SimpleDiscordRelay
 
         private void UpdateBotStatus()
         {
-            if (Discord == null) return;
+            if (Discord is null) return;
 
-            int playerCount = Utilities.GetPlayers().Count(p => p.IsValid && !p.IsBot && p.Connected == PlayerConnectedState.PlayerConnected);
+            int playerCount = Utilities.GetPlayers().Count(p => !p.IsBot);
             
-            var statusBuilder = new StringBuilder(SDRConfig.BotStatus.Format);
+            StringBuilder statusBuilder = new(SDRConfig.BotStatus.Format);
             statusBuilder.Replace("{map}", CurrentMapName);
             statusBuilder.Replace("{players}", playerCount.ToString());
             statusBuilder.Replace("{max_players}", Server.MaxPlayers.ToString());
@@ -100,24 +140,23 @@ namespace SimpleDiscordRelay
             if (message.Author.IsBot || message.Channel.Id != SDRConfig.ChatRelayChannelId) return;
 
             var sticker = message.Stickers.FirstOrDefault();
-            var customEmojis = message.Tags.Where(t => t.Type == TagType.Emoji).Select(v => v.Value as Emote).Where(e => e != null).ToList();
+            var customEmojis = message.Tags.Where(t => t.Type == TagType.Emoji).Select(t => t.Value).OfType<Emote>().ToList();
 
             string displayName = (message.Author as SocketGuildUser)?.DisplayName ?? message.Author.Username;
             string username = message.Author.Username;
             string rawContent = message.Content;
+            string safeDisplayName = HttpUtility.HtmlEncode(displayName);
+            string safeUsername = HttpUtility.HtmlEncode(username);
 
-            if (SDRConfig.EnableHudMessageForSticker && sticker != null)
+            if (SDRConfig.EnableHudMessageForSticker && sticker is not null)
             {
-                if (sticker.Format == StickerFormatType.Lottie)
-                {
-                }
-                else
+                if (sticker.Format != StickerFormatType.Lottie)
                 {
                     string stickerUrl = $"https://cdn.discordapp.com/stickers/{sticker.Id}.png";
                 
-                    var hudBuilder = new StringBuilder(SDRConfig.DiscordToGameHudStickerFormat);
-                    hudBuilder.Replace("{user}", HttpUtility.HtmlEncode(displayName));
-                    hudBuilder.Replace("{username}", username);
+                    StringBuilder hudBuilder = new(SDRConfig.DiscordToGameHudStickerFormat);
+                    hudBuilder.Replace("{user}", safeDisplayName);
+                    hudBuilder.Replace("{username}", safeUsername);
                     hudBuilder.Replace("{user_id}", message.Author.Id.ToString());
                     hudBuilder.Replace("{sticker_url}", stickerUrl);
 
@@ -126,17 +165,16 @@ namespace SimpleDiscordRelay
                 }
             }
             
-            if (SDRConfig.EnableHudMessageForEmoji && customEmojis.Any())
+            if (SDRConfig.EnableHudMessageForEmoji && customEmojis.Count > 0)
             {
-                string emojiImagesHtml = string.Join(" ", customEmojis.Select(e => $"<img src='{e!.Url}'>"));
-                string messageWithoutEmojiCodes = EmojiRegex.Replace(rawContent, "").Trim();
+                string emojiImagesHtml = string.Join(" ", customEmojis.Select(e => $"<img src='{e.Url}'>"));
+                string messageWithoutEmojiCodes = EmojiRegex().Replace(rawContent, "").Trim();
 
-                string safeDisplayName = HttpUtility.HtmlEncode(displayName);
                 string safeMessage = HttpUtility.HtmlEncode(messageWithoutEmojiCodes).Replace("\n", "<br>");
 
-                var hudBuilder = new StringBuilder(SDRConfig.DiscordToGameHudFormat);
+                StringBuilder hudBuilder = new(SDRConfig.DiscordToGameHudFormat);
                 hudBuilder.Replace("{user}", safeDisplayName);
-                hudBuilder.Replace("{username}", username);
+                hudBuilder.Replace("{username}", safeUsername);
                 hudBuilder.Replace("{user_id}", message.Author.Id.ToString());
                 hudBuilder.Replace("{emojis}", emojiImagesHtml);
                 hudBuilder.Replace("{message}", safeMessage);
@@ -145,14 +183,19 @@ namespace SimpleDiscordRelay
             }
             else if (!string.IsNullOrWhiteSpace(rawContent))
             {
-                var chatBuilder = new StringBuilder(SDRConfig.DiscordToGameFormat);
-                chatBuilder.Replace("{user}", displayName);
-                chatBuilder.Replace("{username}", username);
+                StringBuilder chatBuilder = new(SDRConfig.DiscordToGameFormat);
+                chatBuilder.Replace("{user}", SanitizeChatValue(displayName));
+                chatBuilder.Replace("{username}", SanitizeChatValue(username));
                 chatBuilder.Replace("{user_id}", message.Author.Id.ToString());
-                chatBuilder.Replace("{message}", rawContent);
+                chatBuilder.Replace("{message}", SanitizeChatValue(rawContent));
 
                 Server.NextFrame(() => Server.PrintToChatAll(chatBuilder.ToString()));
             }
+        }
+
+        private static string SanitizeChatValue(string value)
+        {
+            return string.Concat(value.Select(c => char.IsControl(c) ? ' ' : c)).Trim();
         }
 
         private void StartInviteAnnouncerTimer()
@@ -170,7 +213,7 @@ namespace SimpleDiscordRelay
 
         private void AnnounceDiscordLink()
         {
-            if (Utilities.GetPlayers().Any(p => p.IsValid && !p.IsBot))
+            if (Utilities.GetPlayers().Any(p => !p.IsBot))
             {
                 var announcerConfig = SDRConfig.DiscordInviteAnnouncer;
                 string message = announcerConfig.AnnounceMessageFormat.Replace("{link}", announcerConfig.InviteLink);
@@ -183,12 +226,9 @@ namespace SimpleDiscordRelay
             _hudManager?.Clear();
             DiscordMessageQueue.Stop();
 
-            if (Discord != null)
-            {
-                Discord.OnBotReady -= OnBotReady;
-                Discord.OnDiscordMessageReceived -= OnDiscordMessage;
-                Discord.Dispose();
-            }
+            Discord?.OnBotReady -= OnBotReady;
+            Discord?.OnDiscordMessageReceived -= OnDiscordMessage;
+            Discord?.Dispose();
             
             _statusUpdateTimer?.Kill();
             _inviteAnnouncerTimer?.Kill();

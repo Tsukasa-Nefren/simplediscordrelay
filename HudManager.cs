@@ -4,6 +4,7 @@ using CounterStrikeSharp.API.Modules.Timers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Timer = CounterStrikeSharp.API.Modules.Timers.Timer;
 
 namespace SimpleDiscordRelay
@@ -12,7 +13,7 @@ namespace SimpleDiscordRelay
     {
         private readonly Main _plugin;
         private readonly ConcurrentQueue<string> _messageQueue = new();
-        private bool _isHudBusy = false;
+        private int _isHudBusy;
 
         public HudManager(Main plugin)
         {
@@ -22,7 +23,7 @@ namespace SimpleDiscordRelay
         public void EnqueueMessage(string html)
         {
             _messageQueue.Enqueue(html);
-            if (!_isHudBusy)
+            if (Interlocked.CompareExchange(ref _isHudBusy, 1, 0) == 0)
             {
                 Server.NextFrame(ProcessQueue);
             }
@@ -32,28 +33,29 @@ namespace SimpleDiscordRelay
         {
             if (!_messageQueue.TryDequeue(out var htmlToShow))
             {
-                _isHudBusy = false;
+                Interlocked.Exchange(ref _isHudBusy, 0);
+                if (!_messageQueue.IsEmpty && Interlocked.CompareExchange(ref _isHudBusy, 1, 0) == 0)
+                {
+                    Server.NextFrame(ProcessQueue);
+                }
                 return;
             }
-
-            _isHudBusy = true;
             
-            var targetPlayers = Utilities.GetPlayers().Where(p => p.IsValid && !p.IsBot).ToList();
+            var targetPlayers = Utilities.GetPlayers().Where(p => !p.IsBot).ToList();
             
-            if (!targetPlayers.Any())
+            if (targetPlayers.Count == 0)
             {
-                _isHudBusy = false;
                 ProcessQueue();
                 return;
             }
             
-            var timerState = new HudTimerState(this, htmlToShow, targetPlayers);
+            HudTimerState timerState = new(this, htmlToShow, targetPlayers);
             timerState.StartTimer(_plugin);
         }
 
         public void Clear()
         {
-            _isHudBusy = false;
+            Interlocked.Exchange(ref _isHudBusy, 0);
             _messageQueue.Clear();
         }
         
@@ -63,7 +65,7 @@ namespace SimpleDiscordRelay
             private readonly string _htmlToShow;
             private readonly List<CCSPlayerController> _targetPlayers;
             private readonly int _repeatCount;
-            private int _currentRepeat = 0;
+            private int _currentRepeat;
             private Timer? _timer;
 
             public HudTimerState(HudManager manager, string html, List<CCSPlayerController> players)
@@ -79,7 +81,7 @@ namespace SimpleDiscordRelay
 
             public void StartTimer(Main plugin)
             {
-                _timer = plugin.AddTimer(0.1f, Tick, TimerFlags.REPEAT);
+                _timer = plugin.AddTimer(0.1f, Tick, TimerFlags.REPEAT | TimerFlags.STOP_ON_MAPCHANGE);
             }
 
             private void Tick()
@@ -89,24 +91,28 @@ namespace SimpleDiscordRelay
                     _timer?.Kill();
                     foreach (var player in _targetPlayers)
                     {
-                        if(player.IsValid)
+                        if (IsConnectedPlayer(player))
                         {
                             player.PrintToCenterHtml(" ");
                         }
                     }
-                    _manager._isHudBusy = false;
                     _manager.ProcessQueue();
                     return;
                 }
 
                 foreach (var player in _targetPlayers)
                 {
-                    if (player.IsValid)
+                    if (IsConnectedPlayer(player))
                     {
                         player.PrintToCenterHtml(_htmlToShow);
                     }
                 }
                 _currentRepeat++;
+            }
+
+            private static bool IsConnectedPlayer(CCSPlayerController player)
+            {
+                return player.IsValid && player.Connected == PlayerConnectedState.Connected;
             }
         }
     }

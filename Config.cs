@@ -49,16 +49,16 @@ namespace SimpleDiscordRelay
         public bool EnableHudMessageForSticker { get; set; } = true;
 
         [JsonPropertyName("Map Notification Blacklist")]
-        public List<string> MapBlacklist { get; set; } = new List<string> { "ar_barrage" };
+        public List<string> MapBlacklist { get; set; } = ["ar_barrage"];
         
         [JsonPropertyName("Bot Status Settings")]
-        public BotStatusSettings BotStatus { get; set; } = new BotStatusSettings();
+        public BotStatusSettings BotStatus { get; set; } = new();
         
         [JsonPropertyName("Discord Invite Announcer")]
-        public DiscordInviteAnnouncerSettings DiscordInviteAnnouncer { get; set; } = new DiscordInviteAnnouncerSettings();
+        public DiscordInviteAnnouncerSettings DiscordInviteAnnouncer { get; set; } = new();
 
         [JsonPropertyName("In-Game Notifications")]
-        public InGameNotificationsSettings InGameNotifications { get; set; } = new InGameNotificationsSettings();
+        public InGameNotificationsSettings InGameNotifications { get; set; } = new();
 
         [JsonPropertyName("Discord To Game Format")]
         public string DiscordToGameFormat { get; set; } = " [Discord] {user} ({username}): {message}";
@@ -79,7 +79,7 @@ namespace SimpleDiscordRelay
         public string LeaveMessage { get; set; } = "has disconnected.";
         
         [JsonPropertyName("Map Change Message")]
-        public string MapChangeMessage { get; set; } = "🗺️ Map changed to **{map}**";
+        public string MapChangeMessage { get; set; } = "\ud83d\uddfa\ufe0f Map changed to **{map}**";
         
         [JsonPropertyName("Join Embed Color")]
         public uint JoinColor { get; set; } = 0x00FF00;
@@ -103,8 +103,8 @@ namespace SimpleDiscordRelay
             {
                 if (string.IsNullOrEmpty(_pluginDirectory)) return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "simplediscordrelay.json");
                 
-                DirectoryInfo? pluginDirInfo = new DirectoryInfo(_pluginDirectory);
-                if (pluginDirInfo.Parent?.Parent != null)
+                var pluginDirInfo = new DirectoryInfo(_pluginDirectory);
+                if (pluginDirInfo.Parent?.Parent is not null)
                 {
                     string configDirectory = Path.Combine(pluginDirInfo.Parent.Parent.FullName, "configs", "plugins", "SimpleDiscordRelay");
                     if (!Directory.Exists(configDirectory)) Directory.CreateDirectory(configDirectory);
@@ -114,7 +114,7 @@ namespace SimpleDiscordRelay
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[SimpleDiscordRelay] Config path error: {ex.Message}");
+                Main.LogError(ex, "Config path error");
                 return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "simplediscordrelay.json");
             }
         }
@@ -124,7 +124,7 @@ namespace SimpleDiscordRelay
             string configPath = GetConfigPath();
             if (!File.Exists(configPath))
             {
-                var cfg = new Config();
+                Config cfg = new();
                 string json = JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true, Converters = { new JsonStringEnumConverter() } });
                 File.WriteAllText(configPath, json);
                 return cfg;

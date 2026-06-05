@@ -3,10 +3,11 @@ name: Build and Release
 on:
   push:
     tags:
-      - 'v*.*.*'
-    paths:
-      - 'Main.cs'
+      - 'v*'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-and-release:
@@ -19,7 +20,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '8.0.x'
+        dotnet-version: '10.0.x'
         
     - name: Extract version
       id: get_version
@@ -49,28 +50,7 @@ jobs:
         
     - name: Copy built files to release structure
       run: |
-        # Copy main plugin DLL
-        cp ./publish/SimpleDiscordRelay.dll release/addons/counterstrikesharp/plugins/SimpleDiscordRelay/
-        
-        # Copy only required dependencies (exclude system/framework DLLs)
-        REQUIRED_DEPS=(
-          "Discord.Net.Core.dll"
-          "Discord.Net.Rest.dll"
-          "Discord.Net.WebSocket.dll"
-          "Discord.Net.Commands.dll"
-          "Newtonsoft.Json.dll"
-          "MaxMind.GeoIP2.dll"
-          "MaxMind.Db.dll"
-        )
-        
-        for dep in "${REQUIRED_DEPS[@]}"; do
-          if [ -f "./publish/$dep" ]; then
-            cp "./publish/$dep" release/addons/counterstrikesharp/plugins/SimpleDiscordRelay/
-            echo "Copied: $dep"
-          else
-            echo "Warning: $dep not found"
-          fi
-        done
+        cp -r ./publish/* release/addons/counterstrikesharp/plugins/SimpleDiscordRelay/
         
         # List what was actually copied for debugging
         echo "Files copied to release:"
@@ -109,7 +89,7 @@ jobs:
         echo "EOF" >> $GITHUB_OUTPUT
         
     - name: Create Release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ steps.get_version.outputs.VERSION }}
         name: SimpleDiscordRelay ${{ steps.get_version.outputs.VERSION }}
@@ -128,7 +108,7 @@ jobs:
           
           ## Requirements
           - CounterStrikeSharp
-          - .NET 8.0 Runtime
+          - .NET 10.0 Runtime
           - Discord Bot Token
           
           For detailed setup instructions, see the README.md file included in the archive.

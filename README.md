@@ -35,7 +35,7 @@ A Counter-Strike 2 plugin that provides seamless integration between your CS2 se
 
 ### Installation
 1. Download the latest release zip file from the [Releases](../../releases) page
-2. Extract the zip file to your CS2 server root directory
+2. Extract the full build output into `addons/counterstrikesharp/plugins/SimpleDiscordRelay`
 3. If GeoLite2-Country.mmdb is not included, download it from [MaxMind](https://www.maxmind.com/en/open-source-data-and-api-for-ip-geolocation) and place it in:
    ```
    addons/counterstrikesharp/plugins/SimpleDiscordRelay/GeoIP/GeoLite2-Country.mmdb
@@ -104,17 +104,17 @@ Customize embed colors for different message types:
 
 ## Commands
 
-The plugin automatically hooks into CS2 chat commands:
+The plugin automatically hooks into CS2 chat:
 - `say` - Public chat (relayed to Discord)
 - `say_team` - Team chat (relayed to Discord with team prefix)
 
 ## Technical Details
 
-- **Framework**: .NET 8.0
+- **Framework**: .NET 10.0
 - **Dependencies**: 
-  - Discord.Net 3.18.0
-  - MaxMind.GeoIP2 5.3.0
-  - CounterStrikeSharp API
+  - Discord.Net 3.19.1
+  - MaxMind.GeoIP2 5.4.1
+  - CounterStrikeSharp API 1.0.369+
 - **Rate Limiting**: Built-in message queue with 300ms delays
 - **Error Handling**: Comprehensive exception handling and logging
 
